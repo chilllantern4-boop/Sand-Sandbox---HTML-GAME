@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Stylish Minecraft Physics Sandbox</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#111; font-family:sans-serif; }
+  canvas { display:block; background:#1a1a1a; }
+  #hotbar {
+    position: fixed; bottom:10px; left:50%; transform:translateX(-50%);
+    display:flex; gap:8px; overflow-x:auto; max-width:95%;
+    padding:6px 10px; background:rgba(0,0,0,0.7); border-radius:16px; border:2px solid #333;
+    box-shadow: 0 0 15px rgba(0,0,0,0.5);
+  }
+  .slot {
+    width:50px; height:50px; display:flex; justify-content:center; align-items:center;
+    border-radius:10px; border:2px solid #666; cursor:pointer; font-weight:bold; font-size:18px;
+    transition: transform 0.15s, border-color 0.15s, box-shadow 0.15s;
+  }
+  .slot:hover { transform:scale(1.15); border-color:#fff; box-shadow:0 0 10px rgba(255,255,255,0.6);}
+  .selected { border-color:yellow; box-shadow:0 0 15px yellow; }
+</style>
+</head>
+<body>
+
+<canvas id="game"></canvas>
+<div id="hotbar"></div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let dpr = window.devicePixelRatio || 1;
+
+function resizeCanvas() {
+  canvas.width = window.innerWidth * dpr;
+  canvas.height = window.innerHeight * dpr;
+  canvas.style.width = window.innerWidth + 'px';
+  canvas.style.height = window.innerHeight + 'px';
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.scale(dpr, dpr);
+}
+resizeCanvas();
+window.addEventListener('resize', resizeCanvas);
+
+const BLOCK_SIZE = 12;
+const COLS = Math.floor(window.innerWidth / BLOCK_SIZE);
+const ROWS = Math.floor(window.innerHeight / BLOCK_SIZE);
+
+let world = Array.from({length: ROWS}, () => Array(COLS).fill(0));
+let velX = Array.from({length: ROWS}, () => Array(COLS).fill(0));
+let velY = Array.from({length: ROWS}, () => Array(COLS).fill(0));
+
+const GRAVITY = 0.35;
+const FRICTION = 0.85;
+
+const BLOCKS = [
+  {name:"Air", color:"#111", type:"empty"},
+  {name:"Stone", color:"#7d7d7d", type:"solid"},
+  {name:"Grass", color:"#4CAF50", type:"solid"},
+  {name:"Dirt", color:"#8B4513", type:"solid"},
+  {name:"Sand", color:"#F4E285", type:"solid"},
+  {name:"Water", color:"#3498db", type:"fluid"},
+  {name:"Lava", color:"#e74c3c", type:"lava"},
+  {name:"Wood", color:"#A0522D", type:"solid"},
+  {name:"Leaves", color:"#2ECC71", type:"solid"},
+  {name:"Ice", color:"#99ddee", type:"ice"},
+  {name:"Obsidian", color:"#2C2C54", type:"solid"},
+  {name:"Gold Ore", color:"#FFD700", type:"solid"},
+  {name:"Iron Ore", color:"#D8D8D8", type:"solid"},
+];
+
+let selectedBlock = 1;
+
+// Hotbar
+const hotbar = document.getElementById('hotbar');
+BLOCKS.forEach((b,i)=>{
+  if(i===0) return;
+  const slot = document.createElement('div');
+  slot.classList.add('slot');
+  if(i===selectedBlock) slot.classList.add('selected');
+  slot.style.background = b.color;
+  slot.title = b.name;
+  slot.innerText = b.name[0];
+  slot.addEventListener('click', ()=>{
+    selectedBlock = i;
+    document.querySelectorAll('.slot').forEach(s=>s.classList.remove('selected'));
+    slot.classList.add('selected');
+  });
+  hotbar.appendChild(slot);
+});
+
+// Input
+let mouseDown = false, mouseX=0, mouseY=0;
+function updateMouse(e){
+  mouseX = Math.floor(e.clientX / BLOCK_SIZE);
+  mouseY = Math.floor(e.clientY / BLOCK_SIZE);
+}
+canvas.addEventListener('mousedown', ()=>mouseDown=true);
+canvas.addEventListener('mouseup', ()=>mouseDown=false);
+canvas.addEventListener('mousemove', updateMouse);
+canvas.addEventListener('touchstart', e=>{mouseDown=true;updateMouse(e.touches[0]);});
+canvas.addEventListener('touchmove', e=>updateMouse(e.touches[0]));
+canvas.addEventListener('touchend', ()=>mouseDown=false);
+
+// Physics
+function physics(){
+  for(let y=ROWS-1;y>=0;y--){
+    for(let x=0;x<COLS;x++){
+      const b = world[y][x];
+      if(b===0) continue;
+
+      velY[y][x]+=GRAVITY;
+
+      // Fluid
+      if(BLOCKS[b].type==="fluid"){
+        let moved=false;
+        if(y+1<ROWS && world[y+1][x]===0){
+          world[y+1][x]=b; world[y][x]=0;
+          velY[y+1][x]=velY[y][x]*FRICTION; velX[y+1][x]=velX[y][x]*FRICTION;
+          moved=true;
+        }else{
+          const dir=Math.random()<0.5?-1:1;
+          if(x+dir>=0 && x+dir<COLS && world[y][x+dir]===0){
+            world[y][x+dir]=b; world[y][x]=0;
+            velY[y][x+dir]=velY[y][x]*FRICTION; velX[y][x+dir]=velX[y][x]*FRICTION;
+            moved=true;
+          }
+        }
+        if(moved) continue;
+      }
+
+      // Solid physics
+      let newX=x+Math.round(velX[y][x]);
+      let newY=y+Math.round(velY[y][x]);
+      newX=Math.max(0,Math.min(COLS-1,newX));
+      newY=Math.max(0,Math.min(ROWS-1,newY));
+      if(world[newY][newX]===0){
+        world[newY][newX]=b; velY[newY][newX]=velY[y][x]*FRICTION; velX[newY][newX]=velX[y][x]*FRICTION;
+        world[y][x]=0; velX[y][x]=0; velY[y][x]=0;
+      }else{
+        velY[y][x]*=FRICTION; velX[y][x]*=FRICTION;
+      }
+    }
+  }
+
+  if(mouseDown && mouseX>=0 && mouseX<COLS && mouseY>=0 && mouseY<ROWS){
+    world[mouseY][mouseX]=selectedBlock;
+  }
+}
+
+// Draw
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  for(let y=0;y<ROWS;y++){
+    for(let x=0;x<COLS;x++){
+      const b=world[y][x];
+      if(b===0) continue;
+      // nice Chrome style: subtle shadow
+      ctx.fillStyle=BLOCKS[b].color;
+      ctx.shadowColor="#000";
+      ctx.shadowBlur=3;
+      ctx.fillRect(x*BLOCK_SIZE, y*BLOCK_SIZE, BLOCK_SIZE, BLOCK_SIZE);
+    }
+  }
+}
+
+// Loop
+function loop(){ physics(); draw(); requestAnimationFrame(loop); }
+loop();
+</script>
+
+</body>
+  </html>
+  
